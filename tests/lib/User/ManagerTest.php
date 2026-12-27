@@ -14,6 +14,7 @@ use OC\User\Database;
 use OC\User\Manager;
 use OC\User\User;
 use OCP\Config\IUserConfig;
+use OCP\Config\ValueType;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Federation\ICloudId;
 use OCP\ICacheFactory;
@@ -21,7 +22,9 @@ use OCP\IConfig;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\Server;
+use OCP\User\Backend\IProvideEnabledStateBackend;
 use OCP\User\Events\UserDeletedEvent;
+use OCP\UserInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Log\LoggerInterface;
@@ -752,6 +755,48 @@ class ManagerTest extends TestCase {
 		$this->assertCount(2, $users);
 		$this->assertEquals('uid1', $users[0]->getUID());
 		$this->assertEquals('uid2', $users[1]->getUID());
+	}
+
+	public function testGetDisabledUserIds(): void {
+		$userConfig = $this->createMock(IUserConfig::class);
+		$userConfig->expects($this->once())
+			->method('getValuesByUsers')
+			->with('core', 'enabled', ValueType::BOOL, ['enabled', 'disabled', 'unset', '123', 'missing'])
+			->willReturn(['enabled' => true, 'disabled' => false, 123 => false, 'missing' => false]);
+		$manager = $this->getManagerWithUsers($userConfig, ['enabled' => true, 'disabled' => false, 'unset' => true, '123' => false]);
+		$manager->registerBackend($this->createMock(\Test\Util\User\Dummy::class));
+
+		$this->assertSame(['disabled', '123'], $manager->getDisabledUserIds(['enabled', 'disabled', 'unset', '123', 'missing']));
+	}
+
+	public function testGetDisabledUserIdsWithBackendProvidingTheState(): void {
+		$userConfig = $this->createMock(IUserConfig::class);
+		$userConfig->expects($this->never())->method('getValuesByUsers');
+		$manager = $this->getManagerWithUsers($userConfig, ['enabled' => true, 'disabled' => false]);
+		$manager->registerBackend($this->createMock(\Test\Util\User\Dummy::class));
+		$manager->registerBackend($this->createMockForIntersectionOfInterfaces([UserInterface::class, IProvideEnabledStateBackend::class]));
+
+		$this->assertSame(['disabled'], $manager->getDisabledUserIds(['enabled', 'disabled', 'missing']));
+	}
+
+	/**
+	 * @param array<string, bool> $users enabled state by user id
+	 */
+	private function getManagerWithUsers(IUserConfig $userConfig, array $users): Manager&MockObject {
+		$manager = $this->getMockBuilder(Manager::class)
+			->setConstructorArgs([$this->getAutoMock(IConfig::class), $this->getAutoMock(ICacheFactory::class), $this->getAutoMock(IEventDispatcher::class), $this->getAutoMock(LoggerInterface::class)])
+			->onlyMethods(['getUserConfig', 'get'])
+			->getMock();
+		$manager->method('getUserConfig')->willReturn($userConfig);
+		$manager->method('get')->willReturnCallback(function (string $uid) use ($users): ?IUser {
+			if (!isset($users[$uid])) {
+				return null;
+			}
+			$user = $this->createMock(IUser::class);
+			$user->method('isEnabled')->willReturn($users[$uid]);
+			return $user;
+		});
+		return $manager;
 	}
 
 	public function testGetExistingUser() {

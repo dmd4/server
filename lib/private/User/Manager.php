@@ -12,6 +12,7 @@ use OC\Hooks\PublicEmitter;
 use OC\KnownUser\KnownUserService;
 use OC\Memcache\WithLocalCache;
 use OCP\Config\IUserConfig;
+use OCP\Config\ValueType;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Federation\ICloudId;
@@ -368,6 +369,17 @@ class Manager extends PublicEmitter implements IUserManager {
 		}
 
 		return array_slice($users, $offset, $limit);
+	}
+
+	#[\Override]
+	public function getDisabledUserIds(array $userIds): array {
+		$databaseDecides = !array_any($this->backends, static fn (UserInterface $backend): bool => $backend instanceof IProvideEnabledStateBackend);
+		if ($databaseDecides) {
+			$enabled = $this->getUserConfig()->getValuesByUsers('core', 'enabled', ValueType::BOOL, $userIds);
+			$userIds = array_map(strval(...), array_keys($enabled, false, true));
+		}
+
+		return array_values(array_filter($userIds, fn (string $userId): bool => $this->get($userId)?->isEnabled() === false));
 	}
 
 	/**
