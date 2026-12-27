@@ -87,6 +87,8 @@ class ShareAPIController extends OCSController {
 	private ?Node $lockedNode = null;
 	/** @var array<bool> $trustedServerCache */
 	private array $trustedServerCache = [];
+	/** @var array<int, ?Node> nodes of the current user by file id, null if there is none */
+	private array $userNodes = [];
 
 	/**
 	 * Share20OCS constructor.
@@ -136,6 +138,20 @@ class ShareAPIController extends OCSController {
 	}
 
 	/**
+	 * Get the shared node as the current user sees it, null if they can not access it.
+	 *
+	 * Several rights checks need it for every share of a response, so it is only
+	 * looked up once per file.
+	 */
+	private function getUserNode(IShare $share): ?Node {
+		$nodeId = $share->getNodeId();
+		if (!array_key_exists($nodeId, $this->userNodes)) {
+			$this->userNodes[$nodeId] = $this->rootFolder->getUserFolder($this->userId)->getFirstNodeById($nodeId);
+		}
+		return $this->userNodes[$nodeId];
+	}
+
+	/**
 	 * Convert an IShare to an array for OCS output
 	 *
 	 * @param IShare $share
@@ -154,6 +170,9 @@ class ShareAPIController extends OCSController {
 			$isOwnShare = $shareOwner->getUID() === $this->userId;
 		}
 
+		$canEditShare = $this->canEditShare($share);
+		$canDeleteShare = $this->canDeleteShare($share);
+
 		$result = [
 			'id' => $share->getId(),
 			'share_type' => $share->getShareType(),
@@ -162,8 +181,8 @@ class ShareAPIController extends OCSController {
 			// recipient permissions
 			'permissions' => $share->getPermissions(),
 			// current user permissions on this share
-			'can_edit' => $this->canEditShare($share),
-			'can_delete' => $this->canDeleteShare($share),
+			'can_edit' => $canEditShare,
+			'can_delete' => $canDeleteShare,
 			'stime' => $share->getShareTime()->getTimestamp(),
 			'parent' => null,
 			'expiration' => null,
@@ -178,7 +197,7 @@ class ShareAPIController extends OCSController {
 		if ($recipientNode) {
 			$node = $recipientNode;
 		} else {
-			$node = $userFolder->getFirstNodeById($share->getNodeId());
+			$node = $this->getUserNode($share);
 			if (!$node) {
 				// fallback to guessing the path
 				$node = $userFolder->get($share->getTarget());
@@ -209,10 +228,10 @@ class ShareAPIController extends OCSController {
 			// For some reason, single files share are forbidden to have the delete permission
 			// since we have custom methods to check those, let's adjust straight away.
 			// DAV permissions does not have that issue though.
-			if ($this->canDeleteShare($share) || $this->canDeleteShareFromSelf($share)) {
+			if ($canDeleteShare || $this->canDeleteShareFromSelf($share)) {
 				$result['item_permissions'] |= Constants::PERMISSION_DELETE;
 			}
-			if ($this->canEditShare($share)) {
+			if ($canEditShare) {
 				$result['item_permissions'] |= Constants::PERMISSION_UPDATE;
 			}
 		}
@@ -266,7 +285,7 @@ class ShareAPIController extends OCSController {
 		}
 
 		$userHasEnoughPermissions = ($node->getPermissions() & $share->getPermissions()) === $share->getPermissions();
-		$token = $userHasEnoughPermissions && $this->canEditShare($share) ? $share->getToken() : null;
+		$token = $userHasEnoughPermissions && $canEditShare ? $share->getToken() : null;
 
 		if ($share->getShareType() === IShare::TYPE_USER) {
 			$sharedWith = $this->userManager->get($share->getSharedWith());
@@ -1542,8 +1561,7 @@ class ShareAPIController extends OCSController {
 
 		// Have reshare rights on the shared file/folder ?
 		// Does the currentUser have access to the shared file?
-		$userFolder = $this->rootFolder->getUserFolder($this->userId);
-		$file = $userFolder->getFirstNodeById($share->getNodeId());
+		$file = $this->getUserNode($share);
 		if ($file && $this->shareProviderResharingRights($this->userId, $share, $file)) {
 			return true;
 		}
@@ -1622,8 +1640,7 @@ class ShareAPIController extends OCSController {
 			return true;
 		}
 
-		$userFolder = $this->rootFolder->getUserFolder($this->userId);
-		$file = $userFolder->getFirstNodeById($share->getNodeId());
+		$file = $this->getUserNode($share);
 		if ($file?->getMountPoint() instanceof IShareOwnerlessMount && $this->shareProviderResharingRights($this->userId, $share, $file)) {
 			return true;
 		}
@@ -1663,8 +1680,7 @@ class ShareAPIController extends OCSController {
 			return true;
 		}
 
-		$userFolder = $this->rootFolder->getUserFolder($this->userId);
-		$file = $userFolder->getFirstNodeById($share->getNodeId());
+		$file = $this->getUserNode($share);
 		if ($file?->getMountPoint() instanceof IShareOwnerlessMount && $this->shareProviderResharingRights($this->userId, $share, $file)) {
 			return true;
 		}

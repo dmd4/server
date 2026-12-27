@@ -3422,6 +3422,8 @@
       <code><![CDATA[$this->userId]]></code>
       <code><![CDATA[$this->userId]]></code>
       <code><![CDATA[$this->userId]]></code>
+      <code><![CDATA[$this->userId]]></code>
+      <code><![CDATA[$this->userId]]></code>
       <code><![CDATA[$userId]]></code>
     </PossiblyNullArgument>
     <PossiblyNullReference>

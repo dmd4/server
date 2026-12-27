@@ -1688,6 +1688,44 @@ class ShareAPIControllerTest extends TestCase {
 		$this->assertEquals($expected, $result->getData());
 	}
 
+	#[DataProvider('dataLooksUpSharedNodeOnce')]
+	public function testLooksUpSharedNodeOnce(bool $accessible): void {
+		$node = null;
+		if ($accessible) {
+			$node = $this->createMock(File::class);
+			$node->method('getMountPoint')->willReturn($this->createMock(IMountPoint::class));
+		}
+		$userFolder = $this->createMock(IUserFolder::class);
+		$userFolder->expects($this->exactly(2))
+			->method('getFirstNodeById')
+			->willReturnMap([[42, $node], [43, null]]);
+		$this->rootFolder->method('getUserFolder')
+			->with($this->currentUser)
+			->willReturn($userFolder);
+
+		foreach ([42, 42, 43] as $id => $nodeId) {
+			$share = $this->newShare()
+				->setId((string)$id)
+				->setNodeId($nodeId)
+				->setShareType(IShare::TYPE_GROUP)
+				->setSharedWith('group')
+				->setSharedBy('owner')
+				->setShareOwner('owner')
+				->setPermissions(Constants::PERMISSION_READ);
+
+			$this->assertFalse(self::invokePrivate($this->ocs, 'canAccessShare', [$share]));
+			$this->assertFalse(self::invokePrivate($this->ocs, 'canEditShare', [$share]));
+			$this->assertFalse(self::invokePrivate($this->ocs, 'canDeleteShare', [$share]));
+		}
+	}
+
+	public static function dataLooksUpSharedNodeOnce(): array {
+		return [
+			'accessible' => [true],
+			'not accessible' => [false],
+		];
+	}
+
 	public function testCanAccessShareAsOwner(): void {
 		$share = $this->createMock(IShare::class);
 		$share->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
