@@ -38,6 +38,13 @@ class UserMountCache implements IUserMountCache {
 	 * @var CappedMemoryCache<ICachedMountInfo[]>
 	 **/
 	private CappedMemoryCache $mountsForUsers;
+
+	/**
+	 * Entries of $mountsForUsers indexed by mount point, built when needed
+	 *
+	 * @var CappedMemoryCache<array<string, ICachedMountInfo>>
+	 **/
+	private CappedMemoryCache $mountPointsForUsers;
 	/**
 	 * fileid => internal path mapping for cached mount info.
 	 *
@@ -60,6 +67,7 @@ class UserMountCache implements IUserMountCache {
 		$this->cacheInfoCache = new CappedMemoryCache();
 		$this->internalPathCache = new CappedMemoryCache();
 		$this->mountsForUsers = new CappedMemoryCache();
+		$this->mountPointsForUsers = new CappedMemoryCache();
 	}
 
 	#[\Override]
@@ -109,6 +117,7 @@ class UserMountCache implements IUserMountCache {
 		if ($addedMounts || $removedMounts || $changedMounts) {
 			$this->connection->beginTransaction();
 			$userUID = $user->getUID();
+			unset($this->mountPointsForUsers[$userUID]);
 			try {
 				foreach ($addedMounts as $mount) {
 					$this->logger->debug("Adding mount '{$mount->getKey()}' for user '$userUID'", ['app' => 'files', 'mount_provider' => $mount->getMountProvider()]);
@@ -496,6 +505,7 @@ class UserMountCache implements IUserMountCache {
 	public function clear(): void {
 		$this->cacheInfoCache = new CappedMemoryCache();
 		$this->mountsForUsers = new CappedMemoryCache();
+		$this->mountPointsForUsers = new CappedMemoryCache();
 	}
 
 	#[\Override]
@@ -515,10 +525,15 @@ class UserMountCache implements IUserMountCache {
 		}
 
 		$mounts = [];
-		if (isset($this->mountsForUsers[$user->getUID()])) {
-			foreach ($this->mountsForUsers[$user->getUID()] as $mount) {
-				$mounts[$mount->getMountPoint()] = $mount;
+		$userUID = $user->getUID();
+		if (isset($this->mountsForUsers[$userUID])) {
+			if (!isset($this->mountPointsForUsers[$userUID])) {
+				foreach ($this->mountsForUsers[$userUID] as $mount) {
+					$mounts[$mount->getMountPoint()] = $mount;
+				}
+				$this->mountPointsForUsers[$userUID] = $mounts;
 			}
+			$mounts = $this->mountPointsForUsers[$userUID];
 		} else {
 			$searchPathHashes = array_map(static fn (string $path) => hash('xxh128', $path), $searchPaths);
 
@@ -589,7 +604,7 @@ class UserMountCache implements IUserMountCache {
 		$parts = explode('/', $mountPoint);
 		if (count($parts) > 3) {
 			[, $userId] = $parts;
-			unset($this->mountsForUsers[$userId]);
+			unset($this->mountsForUsers[$userId], $this->mountPointsForUsers[$userId]);
 		}
 
 		if ($user && $mount) {
@@ -620,7 +635,7 @@ class UserMountCache implements IUserMountCache {
 		try {
 			$query->executeStatement();
 
-			unset($this->mountsForUsers[$user->getUID()]);
+			unset($this->mountsForUsers[$user->getUID()], $this->mountPointsForUsers[$user->getUID()]);
 		} catch (DbalException $e) {
 			if ($e->getReason() !== DbalException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
 				throw $e;
@@ -646,6 +661,7 @@ class UserMountCache implements IUserMountCache {
 		$this->cacheInfoCache = new CappedMemoryCache();
 		$this->internalPathCache = new CappedMemoryCache();
 		$this->mountsForUsers = new CappedMemoryCache();
+		$this->mountPointsForUsers = new CappedMemoryCache();
 	}
 
 	#[\Override]

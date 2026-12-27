@@ -11,6 +11,7 @@ namespace Test\Files\Config;
 use OC\DB\Exceptions\DbalException;
 use OC\DB\QueryBuilder\Literal;
 use OC\Files\Cache\Cache;
+use OC\Files\Cache\CacheEntry;
 use OC\Files\Config\UserMountCache;
 use OC\Files\Mount\MountPoint;
 use OC\Files\Storage\Storage;
@@ -647,6 +648,36 @@ class UserMountCacheTest extends TestCase {
 		$this->assertEquals('/asd/', $this->cache->getMountForPath($user, '/asd/')->getMountPoint());
 		$this->assertEquals('/asd/foo/', $this->cache->getMountForPath($user, '/asd/foo/bar/')->getMountPoint());
 		$this->assertEquals('/asd/foo/', $this->cache->getMountForPath($user, '/asd/foo/')->getMountPoint());
+	}
+
+	public function testGetMountForPathAfterChanges(): void {
+		$user = $this->userManager->get('u1');
+		$find = fn (string $path): string => $this->cache->getMountForPath($user, $path)->getMountPoint();
+
+		[$storage, $rootId] = $this->getStorage(10);
+		$root = new MountPoint($storage, '/u1/');
+		$shareA = new MountPoint($storage, '/u1/files/a/');
+		$shareB = new MountPoint($storage, '/u1/files/b/');
+
+		$this->cache->registerMounts($user, [$root, $shareA]);
+		$this->assertSame('/u1/files/a/', $find('/u1/files/a/file'));
+		$this->assertSame('/u1/', $find('/u1/files/b/file'));
+
+		$this->cache->registerMounts($user, [$root, $shareB]);
+		$this->assertSame('/u1/', $find('/u1/files/a/file'));
+		$this->assertSame('/u1/files/b/', $find('/u1/files/b/file'));
+
+		$this->cache->removeMount('/u1/files/b/', $user);
+		$this->cache->getMountsForUser($user);
+		$this->assertSame('/u1/', $find('/u1/files/b/file'));
+
+		$this->cache->addMount($user, '/u1/files/c/', new CacheEntry([
+			'storage' => $storage->getCache()->getNumericStorageId(),
+			'fileid' => $rootId,
+			'path' => '',
+		]), 'dummy');
+		$this->cache->getMountsForUser($user);
+		$this->assertSame('/u1/files/c/', $find('/u1/files/c/file'));
 	}
 
 	public function testGetMountsInPath(): void {
