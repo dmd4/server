@@ -21,6 +21,8 @@ use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\IUserFolder;
+use OCP\Files\Mount\IMountManager;
+use OCP\Files\Mount\IMountPoint;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroup;
@@ -127,6 +129,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 			$this->logger,
 			$this->shareManager,
 			$this->config,
+			Server::get(IMountManager::class),
 		);
 	}
 
@@ -495,6 +498,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 				$this->logger,
 				$this->shareManager,
 				$this->config,
+				Server::get(IMountManager::class),
 			])
 			->onlyMethods(['getShareById'])
 			->getMock();
@@ -593,6 +597,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 				$this->logger,
 				$this->shareManager,
 				$this->config,
+				Server::get(IMountManager::class),
 			])
 			->onlyMethods(['getShareById'])
 			->getMock();
@@ -2634,6 +2639,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 			$this->logger,
 			$this->shareManager,
 			$this->config,
+			Server::get(IMountManager::class),
 		);
 
 		$password = md5(time());
@@ -2718,6 +2724,56 @@ class DefaultShareProviderTest extends \Test\TestCase {
 		$g1->delete();
 	}
 
+	public function testGetSharesInFolderWithMounts(): void {
+		$mounts = [];
+		$rootIds = [];
+		foreach (['direct', 'direct2', 'sub/nested', 'unscanned'] as $i => $target) {
+			$rootIds[$target] = $target === 'unscanned'
+				? -1
+				: (int)$this->createTestFileEntry('files/' . $target, $this->createTestStorageEntry('storage' . $i));
+			$mount = $this->createMock(IMountPoint::class);
+			$mount->method('getMountPoint')->willReturn('/user/files/folder/' . $target . '/');
+			$mount->method('getStorageRootId')->willReturn($rootIds[$target]);
+			$mounts[] = $mount;
+		}
+		$mountManager = $this->createMock(IMountManager::class);
+		$mountManager->expects($this->once())
+			->method('findIn')
+			->with('/user/files/folder')
+			->willReturn($mounts);
+
+		$provider = new DefaultShareProvider(
+			$this->dbConn,
+			$this->userManager,
+			$this->groupManager,
+			$this->rootFolder,
+			$this->mailer,
+			$this->defaults,
+			$this->l10nFactory,
+			$this->urlGenerator,
+			$this->timeFactory,
+			$this->logger,
+			Server::get(IShareManager::class),
+			$this->config,
+			$mountManager,
+		);
+
+		$this->addShareToDB(IShare::TYPE_USER, 'other', 'user', 'user', 'folder', $rootIds['direct'], '/direct', 1, null, null);
+		$this->addShareToDB(IShare::TYPE_LINK, null, 'user', 'user', 'folder', $rootIds['direct2'], '/direct2', 1, 'token', null);
+		$this->addShareToDB(IShare::TYPE_USER, 'other', 'user', 'user', 'folder', $rootIds['sub/nested'], '/nested', 1, null, null);
+
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getPath')->willReturn('/user/files/folder');
+		$folder->method('getId')->willReturn(123456);
+		$folder->expects($this->never())
+			->method('getDirectoryListing');
+
+		$this->assertEqualsCanonicalizing(
+			[$rootIds['direct'], $rootIds['direct2']],
+			array_keys($provider->getSharesInFolder('user', $folder, true)),
+		);
+	}
+
 	public function testGetAccessListNoCurrentAccessRequired(): void {
 		$userManager = Server::get(IUserManager::class);
 		$groupManager = Server::get(IGroupManager::class);
@@ -2736,6 +2792,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 			$this->logger,
 			$this->shareManager,
 			$this->config,
+			Server::get(IMountManager::class),
 		);
 
 		$u1 = $userManager->createUser('testShare1', 'test');
@@ -2840,6 +2897,7 @@ class DefaultShareProviderTest extends \Test\TestCase {
 			$this->logger,
 			$this->shareManager,
 			$this->config,
+			Server::get(IMountManager::class),
 		);
 
 		$u1 = $userManager->createUser('testShare1', 'test');

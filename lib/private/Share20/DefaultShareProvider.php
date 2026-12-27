@@ -23,6 +23,7 @@ use OCP\Files\Folder;
 use OCP\Files\IMimeTypeLoader;
 use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
+use OCP\Files\Mount\IMountManager;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\IConfig;
@@ -75,6 +76,7 @@ class DefaultShareProvider implements
 		private LoggerInterface $logger,
 		private IManager $shareManager,
 		private IConfig $config,
+		private IMountManager $mountManager,
 	) {
 	}
 
@@ -656,6 +658,26 @@ class DefaultShareProvider implements
 	}
 
 	/**
+	 * Get the file ids of everything that is mounted directly in the folder
+	 *
+	 * @return list<int>
+	 */
+	private function getChildMountRootIds(Folder $node): array {
+		$rootIds = [];
+		foreach ($this->mountManager->findIn($node->getPath()) as $mount) {
+			if (dirname($mount->getMountPoint()) !== $node->getPath()) {
+				continue;
+			}
+			$rootId = $mount->getStorageRootId();
+			if ($rootId !== -1) {
+				$rootIds[] = $rootId;
+			}
+		}
+
+		return $rootIds;
+	}
+
+	/**
 	 * @return array<int, list<IShare>>
 	 */
 	private function getSharesInFolderInternal(?string $userId, Folder $node, ?bool $reshares): array {
@@ -685,13 +707,7 @@ class DefaultShareProvider implements
 			}
 		}
 
-		// todo? maybe get these from the oc_mounts table
-		$childMountNodes = array_filter($node->getDirectoryListing(), function (Node $node): bool {
-			return $node->getInternalPath() === '';
-		});
-		$childMountRootIds = array_map(function (Node $node): int {
-			return $node->getId();
-		}, $childMountNodes);
+		$childMountRootIds = $this->getChildMountRootIds($node);
 
 		$qb->innerJoin('s', 'filecache', 'f', $qb->expr()->eq('s.file_source', 'f.fileid'));
 		$qb->andWhere(
