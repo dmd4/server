@@ -12,6 +12,7 @@ use OC\Hooks\PublicEmitter;
 use OC\Lockdown\LockdownManager;
 use OC\Settings\AuthorizedGroupMapper;
 use OC\SubAdmin;
+use OC\User\Database as UserDatabase;
 use OCA\Settings\Settings\Admin\Users;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Group\Backend\IBatchMethodsBackend;
@@ -407,6 +408,11 @@ class Manager extends PublicEmitter implements IGroupManager {
 		$groupUsers = [];
 
 		if (!empty($search)) {
+			$databaseBackend = $this->getDatabaseUserBackend();
+			if ($databaseBackend !== null && $group instanceof Group && $group->isDatabaseGroup()) {
+				return $this->searchDatabaseGroup($databaseBackend, $group, $search, $limit, (int)$offset);
+			}
+
 			// only user backends have the capability to do a complex search for users
 			$searchOffset = 0;
 			$searchLimit = $limit * 100;
@@ -438,6 +444,36 @@ class Manager extends PublicEmitter implements IGroupManager {
 			$matchingUsers[$groupUser->getUID()] = $groupUser->getDisplayName();
 		}
 		return $matchingUsers;
+	}
+
+	/**
+	 * @return array<array-key, string> Display names indexed by user id
+	 */
+	private function searchDatabaseGroup(UserDatabase $backend, Group $group, string $search, ?int $limit, int $offset): array {
+		// Users without a display name are listed by their user id. The database cannot
+		// sort them that way, so load more users than requested and sort before slicing.
+		$maxResults = $limit === -1 ? null : (int)$limit * 100 + $offset;
+		$displayNames = $backend->getDisplayNamesInGroup($group->getGID(), $search, is_int($maxResults) ? $maxResults : null);
+		foreach ($displayNames as $uid => $displayName) {
+			if (empty($displayName)) {
+				$displayNames[$uid] = (string)$uid;
+			}
+		}
+		uasort($displayNames, strcasecmp(...));
+
+		return array_slice($displayNames, $offset, $limit === -1 ? null : $limit, true);
+	}
+
+	/**
+	 * Get the user backend if all users of the instance are stored in the database
+	 */
+	private function getDatabaseUserBackend(): ?UserDatabase {
+		$backends = array_values($this->userManager->getBackends());
+		if (count($backends) === 1 && $backends[0]::class === UserDatabase::class) {
+			return $backends[0];
+		}
+
+		return null;
 	}
 
 	/**
