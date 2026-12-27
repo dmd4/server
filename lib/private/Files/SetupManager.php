@@ -718,9 +718,9 @@ class SetupManager implements ISetupManager {
 	}
 
 	/**
-	 * @param string $path
 	 * @param string[] $providers
 	 */
+	#[Override]
 	public function setupForProvider(string $path, array $providers): void {
 		$user = $this->getUserForPath($path);
 		if (!$user) {
