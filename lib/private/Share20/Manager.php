@@ -2088,6 +2088,22 @@ class Manager implements IManager {
 		return max(ShareConstants::MIN_TOKEN_LENGTH, min($tokenLength, ShareConstants::MAX_TOKEN_LENGTH));
 	}
 
+	/**
+	 * All providers that support tokens store them in the share table, so there is
+	 * no need to ask each of them.
+	 */
+	private function isTokenInUse(string $token): bool {
+		$qb = $this->connection->getQueryBuilder();
+		$result = $qb->select('id')
+			->from('share')
+			->where($qb->expr()->eq('token', $qb->createNamedParameter($token)))
+			->setMaxResults(1)
+			->executeQuery();
+		$inUse = $result->fetchOne() !== false;
+		$result->closeCursor();
+		return $inUse;
+	}
+
 	#[Override]
 	public function generateToken(): string {
 		// Initial token length
@@ -2103,13 +2119,8 @@ class Manager implements IManager {
 					ISecureRandom::CHAR_HUMAN_READABLE,
 				);
 
-				try {
-					// Try to fetch a share with the generated token
-					$this->getShareByToken($token);
-					$tokenExists = true; // Token exists, we need to try again
-				} catch (ShareNotFound $e) {
-					// Token is unique, exit the loop
-					$tokenExists = false;
+				$tokenExists = $this->isTokenInUse($token);
+				if (!$tokenExists) {
 					break;
 				}
 			}
