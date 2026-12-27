@@ -8,6 +8,7 @@
 
 namespace Test;
 
+use OC\Memcache\ArrayCache;
 use OC\Route\Router;
 use OC\URLGenerator;
 use OCP\ICacheFactory;
@@ -294,5 +295,78 @@ class UrlGeneratorTest extends \Test\TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider('imagePathProvider')]
 	public function testImagePath(string $appName, string $file, string $result): void {
 		$this->assertSame($result, $this->urlGenerator->imagePath($appName, $file));
+	}
+
+	private function createGeneratorWithCache(ArrayCache $cache): URLGenerator {
+		$this->request->method('getServerProtocol')->willReturn('http');
+		$this->request->method('getServerHost')->willReturn('localhost');
+		$cacheFactory = $this->createMock(ICacheFactory::class);
+		$cacheFactory->method('createDistributed')->willReturn($cache);
+		return new URLGenerator($this->config, $this->userSession, $cacheFactory, $this->request, $this->router);
+	}
+
+	public function testImagePathsAreReadFromTheCacheOnce(): void {
+		$cache = $this->getMockBuilder(ArrayCache::class)
+			->onlyMethods(['get'])
+			->getMock();
+		$cache->expects($this->once())
+			->method('get')
+			->with('paths')
+			->willReturn([
+				'core-favicon-mask.svg' => '/cached/favicon-mask.svg',
+				'files-folder.svg' => '/cached/folder.svg',
+			]);
+		$urlGenerator = $this->createGeneratorWithCache($cache);
+
+		$this->assertSame('/cached/favicon-mask.svg', $urlGenerator->imagePath('core', 'favicon-mask.svg'));
+		$this->assertSame('/cached/folder.svg', $urlGenerator->imagePath('files', 'folder.svg'));
+		$this->assertSame('/cached/folder.svg', $urlGenerator->imagePath('files', 'folder.svg'));
+	}
+
+	public function testImagePathsAreSharedWithTheNextRequest(): void {
+		$cache = new ArrayCache();
+		$urlGenerator = $this->createGeneratorWithCache($cache);
+		$favicon = $urlGenerator->imagePath('core', 'favicon-mask.svg');
+		$folder = $urlGenerator->imagePath('files', 'folder.svg');
+
+		$this->assertEquals([
+			'core-favicon-mask.svg' => $favicon,
+			'files-folder.svg' => $folder,
+		], $cache->get('paths'));
+	}
+
+	public function testClearedImagePathsAreNotRestored(): void {
+		$cache = new ArrayCache();
+		$cache->set('paths', ['core-favicon-mask.svg' => '/old-theme/favicon-mask.svg']);
+		$urlGenerator = $this->createGeneratorWithCache($cache);
+		$this->assertSame('/old-theme/favicon-mask.svg', $urlGenerator->imagePath('core', 'favicon-mask.svg'));
+
+		// The theme changes while this request is still running
+		$cache->clear();
+		$folder = $urlGenerator->imagePath('files', 'folder.svg');
+
+		$this->assertSame(['files-folder.svg' => $folder], $cache->get('paths'));
+		$this->assertSame(
+			\OC::$WEBROOT . '/core/img/favicon-mask.svg',
+			$this->createGeneratorWithCache($cache)->imagePath('core', 'favicon-mask.svg'),
+		);
+	}
+
+	public function testMissingImageIsNotRemembered(): void {
+		$cache = new ArrayCache();
+		$urlGenerator = $this->createGeneratorWithCache($cache);
+
+		foreach ([1, 2] as $attempt) {
+			try {
+				$urlGenerator->imagePath('files', 'does-not-exist.svg');
+				$this->fail('Expected an exception in attempt ' . $attempt);
+			} catch (\RuntimeException $e) {
+				$this->assertStringStartsWith('image not found: image:does-not-exist.svg', $e->getMessage());
+			}
+		}
+		$this->assertNull($cache->get('paths'));
+
+		$cache->set('paths', ['files-does-not-exist.svg' => '/added/later.svg']);
+		$this->assertSame('/added/later.svg', $this->createGeneratorWithCache($cache)->imagePath('files', 'does-not-exist.svg'));
 	}
 }

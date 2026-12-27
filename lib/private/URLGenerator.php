@@ -15,6 +15,7 @@ use OCA\Theming\ThemingDefaults;
 use OCP\App\AppPathNotFoundException;
 use OCP\App\IAppManager;
 use OCP\Authentication\IApacheBackend;
+use OCP\ICache;
 use OCP\ICacheFactory;
 use OCP\IConfig;
 use OCP\INavigationManager;
@@ -33,6 +34,8 @@ class URLGenerator implements IURLGenerator {
 	private ?string $baseUrl = null;
 	private ?IAppManager $appManager = null;
 	private ?INavigationManager $navigationManager = null;
+	/** @var array<string, string>|null $imagePaths */
+	private ?array $imagePaths = null;
 
 	public function __construct(
 		private readonly IConfig $config,
@@ -132,12 +135,19 @@ class URLGenerator implements IURLGenerator {
 		return $urlLinkTo;
 	}
 
+	/**
+	 * All known image paths are one cache entry, as every page needs dozens of them.
+	 */
+	private function getImagePathCache(): ICache {
+		return $this->cacheFactory->createDistributed('imagePath-' . md5($this->getBaseUrl()) . '-');
+	}
+
 	#[\Override]
 	public function imagePath(string $appName, string $file): string {
-		$cache = $this->cacheFactory->createDistributed('imagePath-' . md5($this->getBaseUrl()) . '-');
 		$cacheKey = $appName . '-' . $file;
-		if ($key = $cache->get($cacheKey)) {
-			return $key;
+		$this->imagePaths ??= $this->getImagePathCache()->get('paths') ?? [];
+		if (isset($this->imagePaths[$cacheKey])) {
+			return $this->imagePaths[$cacheKey];
 		}
 
 		// Read the selected theme from the config file
@@ -203,7 +213,10 @@ class URLGenerator implements IURLGenerator {
 		}
 
 		if ($path !== '') {
-			$cache->set($cacheKey, $path);
+			$this->imagePaths[$cacheKey] = $path;
+			// Read the cache again: it may have been cleared since the paths were loaded
+			$cache = $this->getImagePathCache();
+			$cache->set('paths', [$cacheKey => $path] + ($cache->get('paths') ?? []));
 			return $path;
 		}
 
